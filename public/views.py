@@ -1,7 +1,24 @@
+import re
+from urllib.parse import urlsplit
+
 from django.db.models import Q
 from django.shortcuts import get_object_or_404, render
 
 from offers.models import Offer, OfferStatus
+
+
+YEAR_PATTERN = re.compile(r"^[0-9]{4}$")
+SAFE_SOURCE_SCHEMES = {"http", "https"}
+
+
+def _safe_source_url(value: str) -> str:
+    try:
+        parsed = urlsplit(value)
+    except ValueError:
+        return ""
+    if parsed.scheme.lower() in SAFE_SOURCE_SCHEMES and parsed.netloc:
+        return value
+    return ""
 
 
 def offer_list(request):
@@ -17,7 +34,7 @@ def offer_list(request):
     if country := request.GET.get("country", ""):
         offers = offers.filter(country=country)
     if year := request.GET.get("year", ""):
-        if year.isdigit() and 1 <= int(year) <= 9999:
+        if YEAR_PATTERN.fullmatch(year):
             offers = offers.filter(offer_date__year=int(year))
     return render(
         request,
@@ -32,4 +49,11 @@ def offer_detail(request, pk: int):
         pk=pk,
         status=OfferStatus.PUBLISHED,
     )
-    return render(request, "public/offer_detail.html", {"offer": offer})
+    return render(
+        request,
+        "public/offer_detail.html",
+        {
+            "offer": offer,
+            "source_url": _safe_source_url(offer.source.canonical_url),
+        },
+    )

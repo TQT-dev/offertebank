@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}{{ offer.title }} | Offertebank{% endblock %}
 {% block content %}
-<a href="/">← Terug naar alle offertes</a>
+<a href="{% url 'public:offer_list' %}">← Terug naar alle offertes</a>
 <h1>{{ offer.title }}</h1>
 <p class="disclosure">Deze gegevens zijn automatisch herkend. Controleer de oorspronkelijke offerte via Reddit of de bronlink.</p>
 <p>{{ offer.summary }}</p>
@@ -12,5 +12,5 @@
   {% if offer.country %}<dt>Land</dt><dd>{{ offer.country }}</dd>{% endif %}
   {% if offer.region %}<dt>Regio</dt><dd>{{ offer.region }}</dd>{% endif %}
 </dl>
-<a class="source-link" href="{{ offer.source.canonical_url }}" rel="noopener noreferrer">Bekijk de oorspronkelijke bron</a>
+{% if source_url %}<a class="source-link" href="{{ source_url }}" rel="noopener noreferrer">Bekijk de oorspronkelijke bron</a>{% endif %}
 {% endblock %}

@@ -24,3 +24,25 @@
 - De bronlink bevat `rel="noopener noreferrer"`; er is geen JavaScript, frontendframework, Reddit-call of PII toegevoegd.
 - De Nederlandse templates zijn semantisch, mobielvriendelijk en tonen de disclosure op lijst en detail. Ontbrekende optionele veilige velden renderen zonder fout.
 - Zorg: de briefing schrijft de disclosuretekst met de naam Reddit voor; dit is uitsluitend statische uitleg en veroorzaakt geen netwerkverkeer.
+
+## Reviewfixes
+
+### RED → GREEN
+
+- RED: `\.venv\Scripts\python -m pytest tests/public/test_views.py -v -p no:cacheprovider` gaf `10 failed, 34 passed`. De failures reproduceerden Unicode- en extreem lange jaar-500's, onjuiste 3/5-cijferige filtering, vier onveilige bron-URL's, hardcoded interne links en ontbrekende CSS-overflowbescherming.
+- GREEN: dezelfde gerichte suite gaf `44 passed`.
+- Volledige suite: `\.venv\Scripts\python -m pytest tests -v --import-mode=importlib -p no:cacheprovider` gaf `111 passed`.
+- Django: `\.venv\Scripts\python manage.py check` gaf `System check identified no issues (0 silenced)`.
+
+### Commit
+
+- Focused reviewcommit: `fix: harden public offer pages`.
+
+### Self-review
+
+- Jaarfiltering accepteert uitsluitend exact vier ASCII-cijfers via `^[0-9]{4}$`; alle overige invoer wordt vóór `int()` genegeerd.
+- De detailview gebruikt `urlsplit()` en geeft alleen `http`/`https` met een niet-lege netloc als `source_url` aan de template. De template bevat geen `safe`-filter en rendert geen bronlink voor onveilige waarden.
+- `STATIC_URL` en beide stylesheetasserties zijn root-relative. Interne home/teruglinks gebruiken de benoemde `public:offer_list`-route en blijven correct bij remounting.
+- Countrytests bewijzen zowel een NL-match als uitsluiting van BE en vice versa.
+- Globale `border-box`, begrensde grid-items en inputs, plus 2-koloms tablet- en 5-koloms desktopbreakpoints voorkomen geforceerde filteroverflow.
+- Er zijn geen JavaScript-, framework-, Reddit-call-, PII- of modelwijzigingen toegevoegd.

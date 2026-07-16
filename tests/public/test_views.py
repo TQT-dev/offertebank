@@ -2,6 +2,9 @@ from datetime import date
 from decimal import Decimal
 
 import pytest
+from django.conf import settings
+from django.test import override_settings
+from django.urls import include, path, reverse
 from django.utils import timezone
 
 from offers.models import Offer, OfferStatus
@@ -18,6 +21,7 @@ NON_PUBLISHED_STATUSES = [
     for status, _label in OfferStatus.choices
     if status != OfferStatus.PUBLISHED
 ]
+urlpatterns = [path("catalogus/", include("public.urls"))]
 
 
 @pytest.fixture
@@ -138,11 +142,25 @@ def test_category_filter_uses_slug(client, published_offer):
     assert "Airco offerte" not in excluded.content.decode()
 
 
-def test_country_filter_excludes_other_country(client, published_offer):
-    response = client.get("/", {"country": "NL"})
+def test_country_filter_keeps_match_and_excludes_other_country(
+    client, published_offer, category
+):
+    nl_offer = make_offer(
+        category=category,
+        external_id="public-nl",
+        title="Nederlandse warmtepomp",
+        country="NL",
+    )
 
-    assert response.status_code == 200
-    assert "Airco offerte" not in response.content.decode()
+    nl_response = client.get("/", {"country": "NL"})
+    be_response = client.get("/", {"country": "BE"})
+
+    assert nl_response.status_code == 200
+    assert nl_offer.title in nl_response.content.decode()
+    assert published_offer.title not in nl_response.content.decode()
+    assert be_response.status_code == 200
+    assert published_offer.title in be_response.content.decode()
+    assert nl_offer.title not in be_response.content.decode()
 
 
 def test_year_filter_uses_offer_date_year(client, published_offer):
@@ -154,7 +172,18 @@ def test_year_filter_uses_offer_date_year(client, published_offer):
 
 
 @pytest.mark.parametrize(
-    "invalid_year", ["onbekend", "2025.5", "-1", "", "0", "999999999999"]
+    "invalid_year",
+    [
+        "onbekend",
+        "2025.5",
+        "-1",
+        "",
+        "0",
+        "²",
+        "025",
+        "02024",
+        pytest.param("9" * 5000, id="extremely-long-digits"),
+    ],
 )
 def test_invalid_year_is_safely_ignored(client, published_offer, invalid_year):
     response = client.get("/", {"year": invalid_year})
@@ -163,13 +192,52 @@ def test_invalid_year_is_safely_ignored(client, published_offer, invalid_year):
     assert "Airco offerte" in response.content.decode()
 
 
-def test_detail_links_to_original_source_with_safe_rel(client, published_offer):
+def test_four_ascii_digit_year_is_applied(client, published_offer):
+    matching = client.get("/", {"year": "2025"})
+    non_matching = client.get("/", {"year": "2024"})
+
+    assert published_offer.title in matching.content.decode()
+    assert published_offer.title not in non_matching.content.decode()
+
+
+@pytest.mark.parametrize(
+    "canonical_url",
+    ["http://example.invalid/public-001", "https://example.invalid/public-001"],
+)
+def test_detail_links_to_safe_http_source_with_safe_rel(
+    client, published_offer, canonical_url
+):
+    published_offer.source.canonical_url = canonical_url
+    published_offer.source.save(update_fields=["canonical_url"])
+
     response = client.get(f"/offertes/{published_offer.pk}/")
     body = response.content.decode()
 
     assert response.status_code == 200
-    assert f'href="{published_offer.source.canonical_url}"' in body
+    assert f'href="{canonical_url}"' in body
+    assert 'class="source-link"' in body
     assert 'rel="noopener noreferrer"' in body
+
+
+@pytest.mark.parametrize(
+    "canonical_url",
+    [
+        "javascript:alert(1)",
+        "data:text/html,example",
+        "//example.invalid/public-001",
+        "https:/missing-netloc",
+    ],
+)
+def test_detail_omits_unsafe_source_link(client, published_offer, canonical_url):
+    published_offer.source.canonical_url = canonical_url
+    published_offer.source.save(update_fields=["canonical_url"])
+
+    response = client.get(f"/offertes/{published_offer.pk}/")
+    body = response.content.decode()
+
+    assert response.status_code == 200
+    assert 'class="source-link"' not in body
+    assert f'href="{canonical_url}"' not in body
 
 
 @pytest.mark.parametrize("path", ["/", "/offertes/{pk}/"])
@@ -244,3 +312,44 @@ def test_list_uses_semantic_mobile_friendly_dutch_markup(client, published_offer
     assert '<form method="get" class="filters">' in body
     assert "Vergelijk offertes" in body
     assert "Ga naar de inhoud" in body
+
+
+@pytest.mark.parametrize("path", ["/", "/offertes/{pk}/"])
+def test_stylesheet_path_is_root_relative(client, published_offer, path):
+    response = client.get(path.format(pk=published_offer.pk))
+
+    assert settings.STATIC_URL == "/static/"
+    assert 'href="/static/css/site.css"' in response.content.decode()
+
+
+def test_filter_css_prevents_overflow_and_uses_tablet_breakpoint():
+    css = (settings.BASE_DIR / "static" / "css" / "site.css").read_text(
+        encoding="utf-8"
+    )
+
+    assert "*, *::before, *::after { box-sizing: border-box; }" in css
+    assert (
+        ".filters > label { display: grid; gap: .25rem; min-width: 0; }" in css
+    )
+    assert "input, select { min-width: 0; width: 100%; }" in css
+    assert (
+        "@media (min-width: 48rem) { .filters { grid-template-columns: "
+        "repeat(2, 1fr); }" in css
+    )
+    assert (
+        "@media (min-width: 72rem) { .filters { grid-template-columns: "
+        "repeat(5, 1fr);" in css
+    )
+
+
+@override_settings(ROOT_URLCONF=__name__)
+def test_internal_links_resolve_named_offer_list_route(client, published_offer):
+    list_url = reverse("public:offer_list")
+    detail_url = reverse("public:offer_detail", args=[published_offer.pk])
+
+    list_body = client.get(list_url).content.decode()
+    detail_body = client.get(detail_url).content.decode()
+
+    assert list_url == "/catalogus/"
+    assert list_body.count(f'href="{list_url}"') == 1
+    assert detail_body.count(f'href="{list_url}"') == 2

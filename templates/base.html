@@ -9,7 +9,7 @@
 </head>
 <body>
   <a class="skip-link" href="#inhoud">Ga naar de inhoud</a>
-  <header><a href="/">Offertebank</a></header>
+  <header><a href="{% url 'public:offer_list' %}">Offertebank</a></header>
   <main id="inhoud">{% block content %}{% endblock %}</main>
   <footer>Fictieve lokale demonstratie — geen commercieel gebruik.</footer>
 </body>

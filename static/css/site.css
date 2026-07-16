@@ -1,4 +1,5 @@
 :root { color-scheme: light; font-family: system-ui, sans-serif; color: #17202a; background: #f6f7f9; }
+*, *::before, *::after { box-sizing: border-box; }
 body { margin: 0; }
 header, main, footer { max-width: 72rem; margin: auto; padding: 1rem; }
 header { font-weight: 800; font-size: 1.25rem; }
@@ -6,12 +7,14 @@ a { color: #0757a8; }
 .skip-link { position: absolute; left: -10000px; }
 .skip-link:focus { left: 1rem; top: 1rem; background: white; padding: .5rem; }
 .filters { display: grid; gap: .75rem; padding: 1rem; background: white; border-radius: .75rem; }
-.filters label { display: grid; gap: .25rem; }
-input, button { font: inherit; padding: .65rem; }
+.filters > label { display: grid; gap: .25rem; min-width: 0; }
+input, select { min-width: 0; width: 100%; }
+input, select, button { font: inherit; padding: .65rem; }
 .offer-grid { display: grid; gap: 1rem; margin-top: 1rem; }
 .offer-card { background: white; border: 1px solid #dde2e8; border-radius: .75rem; padding: 1rem; }
 .price { font-size: 1.25rem; font-weight: 750; }
 .disclosure { border-left: .25rem solid #d68b00; padding: .75rem; background: #fff8e8; }
 dt { font-weight: 700; }
 dd { margin: 0 0 .75rem; }
-@media (min-width: 48rem) { .filters { grid-template-columns: repeat(5, 1fr); align-items: end; } .offer-grid { grid-template-columns: repeat(2, 1fr); } }
+@media (min-width: 48rem) { .filters { grid-template-columns: repeat(2, 1fr); } .offer-grid { grid-template-columns: repeat(2, 1fr); } }
+@media (min-width: 72rem) { .filters { grid-template-columns: repeat(5, 1fr); align-items: end; } }
