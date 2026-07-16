@@ -22,7 +22,25 @@ class Category(models.Model):
     is_active = models.BooleanField(default=True)
     is_fallback = models.BooleanField(default=False)
 
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["is_fallback"],
+                condition=models.Q(is_fallback=True),
+                name="single_fallback_category",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(is_fallback=False)
+                | (models.Q(is_active=True) & models.Q(parent__isnull=True)),
+                name="fallback_category_active_root",
+            ),
+        ]
+
     def clean(self) -> None:
+        if self.is_fallback and (not self.is_active or self.parent_id is not None):
+            raise ValidationError(
+                {"is_fallback": "De fallbackcategorie moet actief en een hoofdcategorie zijn."}
+            )
         if not self.parent_id:
             return
 

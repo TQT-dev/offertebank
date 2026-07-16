@@ -8,6 +8,7 @@ from django.db.models.deletion import ProtectedError
 from django.utils import timezone
 
 from offers.models import (
+    HIGH_CONFIDENCE,
     ExtractionEvidence,
     ItemAttribute,
     Offer,
@@ -122,6 +123,30 @@ def test_public_total_amount_uses_decimal_confidence_threshold(
     offer.amount_confidence = confidence
 
     assert offer.public_total_amount == expected
+
+
+@pytest.mark.parametrize(
+    ("confidence", "expected_date", "expected_country"),
+    [
+        (None, None, ""),
+        (Decimal("0.899"), None, ""),
+        (Decimal("0.900"), date(2025, 5, 1), "NL"),
+    ],
+)
+def test_public_date_and_location_use_central_high_confidence_threshold(
+    offer, confidence, expected_date, expected_country
+):
+    offer.country = "NL"
+    offer.region = "Utrecht"
+    offer.municipality = "Utrecht"
+    offer.offer_date_confidence = confidence
+    offer.location_confidence = confidence
+
+    assert HIGH_CONFIDENCE == Decimal("0.90")
+    assert offer.public_offer_date == expected_date
+    assert offer.public_country == expected_country
+    assert offer.public_region == ("Utrecht" if expected_country else "")
+    assert offer.public_municipality == ("Utrecht" if expected_country else "")
 
 
 @pytest.mark.parametrize("invalid_confidence", [Decimal("-0.001"), Decimal("1.001")])
@@ -247,6 +272,8 @@ def test_confidence_fields_accept_inclusive_boundaries(
         )
 
     setattr(instance, field_name, boundary)
+    if model_name == "offer" and field_name == "location_confidence":
+        instance.country = "NL"
 
     instance.full_clean()
 
@@ -324,3 +351,131 @@ def test_offer_relations_use_protect_and_cascade_delete_behaviour(offer, categor
     assert not ItemAttribute.objects.exists()
     assert not PriceLine.objects.exists()
     assert not ExtractionEvidence.objects.exists()
+
+
+def test_offer_subcategory_must_be_direct_child_of_category(offer):
+    other_root = Category.objects.create(name="Bouw", slug="bouw")
+    unrelated = Category.objects.create(
+        name="Dakwerk", slug="dakwerk", parent=other_root
+    )
+    offer.subcategory = unrelated
+
+    with pytest.raises(ValidationError) as exc_info:
+        offer.full_clean()
+
+    assert "subcategory" in exc_info.value.message_dict
+
+
+def test_offer_subcategory_cannot_be_a_root_category(offer):
+    offer.subcategory = Category.objects.create(name="Bouw", slug="bouw")
+
+    with pytest.raises(ValidationError) as exc_info:
+        offer.full_clean()
+
+    assert "subcategory" in exc_info.value.message_dict
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"total_amount": None},
+        {"currency": ""},
+        {"amount_confidence": None},
+        {"offer_date": None},
+        {"offer_date_confidence": None},
+        {"region": "Utrecht", "country": ""},
+        {"country": "NL", "location_confidence": None},
+    ],
+)
+def test_offer_rejects_inconsistent_value_confidence_combinations(offer, changes):
+    for field, value in changes.items():
+        setattr(offer, field, value)
+
+    with pytest.raises(ValidationError):
+        offer.full_clean()
+
+
+def test_item_attribute_definition_must_match_offer_taxonomy(offer):
+    item = OfferItem.objects.create(
+        offer=offer,
+        item_type="paneel",
+        description="Paneel",
+        confidence=Decimal("0.950"),
+    )
+    other = Category.objects.create(name="Bouw", slug="bouw")
+    definition = AttributeDefinition.objects.create(
+        category=other,
+        name="Materiaal",
+        key="materiaal",
+        data_type=AttributeDataType.TEXT,
+    )
+    attribute = ItemAttribute(
+        item=item,
+        definition=definition,
+        value="hout",
+        confidence=Decimal("0.950"),
+    )
+
+    with pytest.raises(ValidationError) as exc_info:
+        attribute.full_clean()
+
+    assert "definition" in exc_info.value.message_dict
+
+
+@pytest.mark.parametrize(
+    ("model_name", "field_name"),
+    [
+        ("offer", "amount_confidence"),
+        ("offer", "offer_date_confidence"),
+        ("offer", "location_confidence"),
+        ("item", "confidence"),
+        ("attribute", "confidence"),
+        ("price_line", "confidence"),
+        ("evidence", "confidence"),
+    ],
+)
+@pytest.mark.parametrize("invalid_confidence", ["-0.001", "1.001"])
+def test_database_rejects_confidence_outside_unit_interval(
+    offer, category, model_name, field_name, invalid_confidence
+):
+    if model_name == "offer":
+        instance = offer
+    elif model_name == "item":
+        instance = OfferItem.objects.create(
+            offer=offer, item_type="paneel", description="Paneel", confidence="0.5"
+        )
+    elif model_name == "attribute":
+        item = OfferItem.objects.create(
+            offer=offer, item_type="paneel", description="Paneel", confidence="0.5"
+        )
+        definition = AttributeDefinition.objects.create(
+            category=category,
+            name="Vermogen",
+            key="vermogen",
+            data_type=AttributeDataType.INTEGER,
+        )
+        instance = ItemAttribute.objects.create(
+            item=item, definition=definition, value=400, confidence="0.5"
+        )
+    elif model_name == "price_line":
+        instance = PriceLine.objects.create(
+            offer=offer,
+            line_type=PriceLineType.MATERIAL,
+            description="Paneel",
+            amount="1.00",
+            currency="EUR",
+            confidence="0.5",
+        )
+    else:
+        instance = ExtractionEvidence.objects.create(
+            offer=offer,
+            field_path="title",
+            confidence="0.5",
+            method="fixture",
+            pipeline_version=1,
+        )
+
+    with pytest.raises(IntegrityError):
+        type(instance).objects.filter(pk=instance.pk).update(
+            **{field_name: invalid_confidence}
+        )

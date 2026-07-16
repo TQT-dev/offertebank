@@ -10,20 +10,29 @@ from .dto import FixtureOffer
 
 @transaction.atomic
 def import_fixture(data: FixtureOffer) -> tuple[Offer, bool]:
-    source, _ = SourceRecord.objects.update_or_create(
+    source, _ = SourceRecord.objects.get_or_create(
         source_type=SourceType.FIXTURE,
         external_id=data.external_id,
-        defaults={
-            "canonical_url": data.canonical_url,
-            "published_at": data.published_at,
-            "last_synced_at": timezone.now(),
-            "import_status": ImportStatus.PROCESSED,
-        },
+        defaults={"canonical_url": data.canonical_url, "published_at": data.published_at},
     )
-    category, _ = Category.objects.get_or_create(
-        slug=data.category_slug,
-        defaults={"name": data.category_name},
-    )
+    source.canonical_url = data.canonical_url
+    source.published_at = data.published_at
+    source.last_synced_at = timezone.now()
+    source.import_status = ImportStatus.PROCESSED
+    source.full_clean()
+    source.save()
+
+    try:
+        category = Category.objects.get(slug=data.category_slug)
+    except Category.DoesNotExist:
+        category = Category(slug=data.category_slug, name=data.category_name)
+    if data.category_slug == "overig":
+        category.name = data.category_name
+        category.parent = None
+        category.is_active = True
+        category.is_fallback = True
+    category.full_clean()
+    category.save()
     defaults = {
         "title": data.title,
         "summary": data.summary,
@@ -39,4 +48,14 @@ def import_fixture(data: FixtureOffer) -> tuple[Offer, bool]:
         "municipality": data.municipality,
         "location_confidence": data.location_confidence,
     }
-    return Offer.objects.update_or_create(source=source, defaults=defaults)
+    try:
+        offer = Offer.objects.get(source=source)
+        created = False
+    except Offer.DoesNotExist:
+        offer = Offer(source=source)
+        created = True
+    for field, value in defaults.items():
+        setattr(offer, field, value)
+    offer.full_clean()
+    offer.save()
+    return offer, created

@@ -88,3 +88,55 @@ def test_attribute_key_may_be_reused_in_different_categories():
 
     AttributeDefinition.objects.create(category=solar, **values)
     AttributeDefinition.objects.create(category=wind, **values)
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        {"is_active": False, "is_fallback": True},
+        {"parent_slug": "parent", "is_fallback": True},
+    ],
+)
+@pytest.mark.django_db
+def test_fallback_category_must_be_active_root(values):
+    values = values.copy()
+    parent_slug = values.pop("parent_slug", None)
+    parent = (
+        Category.objects.create(name="Hoofdgroep", slug=parent_slug)
+        if parent_slug
+        else None
+    )
+    category = Category(name="Overig", slug="overig", parent=parent, **values)
+
+    with pytest.raises(ValidationError) as exc_info:
+        category.full_clean()
+
+    assert "is_fallback" in exc_info.value.message_dict
+
+
+@pytest.mark.django_db
+def test_database_allows_only_one_fallback_category():
+    Category.objects.create(
+        name="Overig", slug="overig", is_active=True, is_fallback=True
+    )
+
+    with pytest.raises(IntegrityError), transaction.atomic():
+        Category.objects.create(
+            name="Andere fallback",
+            slug="andere-fallback",
+            is_active=True,
+            is_fallback=True,
+        )
+
+
+@pytest.mark.django_db
+def test_database_requires_fallback_to_stay_active_and_root():
+    fallback = Category.objects.create(
+        name="Overig", slug="overig", is_active=True, is_fallback=True
+    )
+    parent = Category.objects.create(name="Hoofdgroep", slug="hoofdgroep")
+
+    with pytest.raises(IntegrityError), transaction.atomic():
+        Category.objects.filter(pk=fallback.pk).update(is_active=False)
+    with pytest.raises(IntegrityError), transaction.atomic():
+        Category.objects.filter(pk=fallback.pk).update(parent=parent)

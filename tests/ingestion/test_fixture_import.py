@@ -5,6 +5,8 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import pytest
+from django.core.exceptions import ValidationError
+from django.core.management.base import CommandError
 from django.core.management import call_command
 from django.utils import timezone
 
@@ -67,6 +69,15 @@ def test_optional_decimal_fields_distinguish_zero_from_null(
     expected,
 ):
     row = {**VALID_ROW, field_name: raw_value}
+    if raw_value is None:
+        if field_name in {"total_amount", "amount_confidence"}:
+            row.update(total_amount=None, currency="", amount_confidence=None)
+        elif field_name == "offer_date_confidence":
+            row.update(offer_date=None, offer_date_confidence=None)
+        elif field_name == "location_confidence":
+            row.update(
+                country="", region="", municipality="", location_confidence=None
+            )
 
     fixture = load_fixture_offers(fixture_file([row]))[0]
 
@@ -150,6 +161,99 @@ def test_loader_rejects_naive_published_at_with_field_and_external_id(
     assert "timezone offset" in message.lower()
 
 
+def test_loader_rejects_unknown_json_keys(fixture_file):
+    row = {**VALID_ROW, "unexpected": "not allowed"}
+
+    with pytest.raises(ValueError, match="unexpected"):
+        load_fixture_offers(fixture_file([row]))
+
+
+@pytest.mark.parametrize(
+    ("field_name", "invalid_value"),
+    [
+        ("external_id", ""),
+        ("external_id", "x" * 129),
+        ("title", 123),
+        ("title", "x" * 201),
+        ("category_slug", "Geen geldige slug"),
+        ("category_name", "x" * 101),
+        ("currency", "euro"),
+        ("country", "Nederland"),
+        ("region", "x" * 101),
+        ("municipality", "x" * 101),
+    ],
+)
+def test_loader_rejects_invalid_types_lengths_and_codes(
+    fixture_file, field_name, invalid_value
+):
+    row = {**VALID_ROW, field_name: invalid_value}
+
+    with pytest.raises(ValueError, match=field_name):
+        load_fixture_offers(fixture_file([row]))
+
+
+@pytest.mark.parametrize(
+    "canonical_url",
+    [
+        "http://example.invalid/offers/test-001",
+        "https://user:secret@example.invalid/offers/test-001",
+        "https://example.invalid.evil.test/offers/test-001",
+        "https://example.invalid/offers/test-001\nunsafe",
+        "https://exa mple.invalid/offers/test-001",
+    ],
+)
+def test_loader_rejects_unsafe_or_non_fixture_url(fixture_file, canonical_url):
+    row = {**VALID_ROW, "canonical_url": canonical_url}
+
+    with pytest.raises(ValueError, match="canonical_url"):
+        load_fixture_offers(fixture_file([row]))
+
+
+def test_loader_rejects_duplicate_external_ids_before_writes(fixture_file):
+    duplicate = {**VALID_ROW, "title": "Tweede offerte"}
+
+    with pytest.raises(ValueError, match="duplicate.*external_id"):
+        load_fixture_offers(fixture_file([VALID_ROW, duplicate]))
+
+
+@pytest.mark.parametrize(
+    ("field_name", "invalid_value"),
+    [
+        ("amount_confidence", "-0.001"),
+        ("offer_date_confidence", "1.001"),
+        ("location_confidence", True),
+    ],
+)
+def test_loader_rejects_confidence_outside_closed_unit_interval(
+    fixture_file, field_name, invalid_value
+):
+    row = {**VALID_ROW, field_name: invalid_value}
+
+    with pytest.raises(ValueError, match=field_name):
+        load_fixture_offers(fixture_file([row]))
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"total_amount": None},
+        {"currency": ""},
+        {"amount_confidence": None},
+        {"offer_date": None},
+        {"offer_date_confidence": None},
+        {"country": "", "region": "Testregio"},
+        {"location_confidence": None},
+    ],
+)
+def test_loader_rejects_inconsistent_optional_field_combinations(
+    fixture_file, changes
+):
+    row = {**VALID_ROW, **changes}
+
+    with pytest.raises(ValueError, match="must be provided together"):
+        load_fixture_offers(fixture_file([row]))
+
+
 @pytest.mark.django_db
 def test_fixture_import_is_idempotent():
     fixture = load_fixture_offers(FIXTURE_PATH)[0]
@@ -220,6 +324,62 @@ def test_published_dates_remain_timezone_aware():
     assert source.published_at == fixture.published_at
 
 
+@pytest.mark.django_db
+def test_service_runs_defensive_full_clean_before_any_write():
+    fixture = load_fixture_offers(FIXTURE_PATH)[0]
+
+    with pytest.raises(ValidationError):
+        import_fixture(replace(fixture, title="x" * 201))
+
+    assert not SourceRecord.objects.exists()
+    assert not Offer.objects.exists()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_management_command_reports_validation_as_command_error_and_rolls_back_batch(
+    fixture_file,
+):
+    invalid_second = {**VALID_ROW, "external_id": "test-002", "title": 123}
+    path = fixture_file([VALID_ROW, invalid_second])
+
+    with pytest.raises(CommandError, match="title"):
+        call_command("import_fixtures", path)
+
+    assert not SourceRecord.objects.exists()
+    assert not Offer.objects.exists()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_management_command_rolls_back_earlier_writes_when_later_service_fails(
+    fixture_file,
+):
+    from taxonomy.models import Category
+
+    Category.objects.create(
+        name="Bestaande fallback",
+        slug="bestaande-fallback",
+        is_active=True,
+        is_fallback=True,
+    )
+    later_conflict = {
+        **VALID_ROW,
+        "external_id": "test-002",
+        "canonical_url": "https://example.invalid/offers/test-002",
+        "category_slug": "overig",
+        "category_name": "Overig",
+    }
+    path = fixture_file([VALID_ROW, later_conflict])
+
+    with pytest.raises(CommandError, match="Fixture-import afgebroken"):
+        call_command("import_fixtures", path)
+
+    assert not SourceRecord.objects.exists()
+    assert not Offer.objects.exists()
+    assert list(Category.objects.values_list("slug", flat=True)) == [
+        "bestaande-fallback"
+    ]
+
+
 def test_all_three_fixture_records_are_fictional_and_privacy_safe():
     fixtures = load_fixture_offers(FIXTURE_PATH)
 
@@ -281,3 +441,16 @@ def test_management_command_counts_only_new_offers(capsys):
     assert "0 nieuwe offertes geïmporteerd." in second_output
     assert Offer.objects.count() == 3
     assert SourceRecord.objects.count() == 3
+
+
+@pytest.mark.django_db
+def test_import_marks_overig_as_the_single_active_root_fallback():
+    fixture = load_fixture_offers(FIXTURE_PATH)[2]
+
+    offer, _ = import_fixture(fixture)
+
+    category = offer.category
+    assert category.slug == "overig"
+    assert category.is_fallback is True
+    assert category.is_active is True
+    assert category.parent_id is None

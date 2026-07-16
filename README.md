@@ -4,6 +4,8 @@ Lokale, niet-commerciële MVP voor het structureren en vergelijken van offertes.
 
 Deze fase gebruikt uitsluitend fictieve fixtures en benadert Reddit niet. SQLite maakt de demonstratie direct uitvoerbaar op deze computer. PostgreSQL en containers volgen in de infrastructuurfase, omdat Docker momenteel niet is geïnstalleerd.
 
+Fixture-imports zijn **all-or-nothing**: het volledige JSON-bestand wordt gevalideerd voordat de eerste databasewijziging plaatsvindt. Bij een parseer- of domeinfout wordt de hele batch teruggedraaid.
+
 ## Lokaal starten
 
 ```powershell

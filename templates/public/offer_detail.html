@@ -7,10 +7,11 @@
 <p>{{ offer.summary }}</p>
 <dl>
   <dt>Categorie</dt><dd>{{ offer.category.name }}</dd>
-  {% if offer.public_total_amount %}<dt>Totaal</dt><dd>{{ offer.currency }} {{ offer.public_total_amount }}</dd>{% endif %}
-  {% if offer.offer_date %}<dt>Offertedatum</dt><dd>{{ offer.offer_date }}</dd>{% endif %}
-  {% if offer.country %}<dt>Land</dt><dd>{{ offer.country }}</dd>{% endif %}
-  {% if offer.region %}<dt>Regio</dt><dd>{{ offer.region }}</dd>{% endif %}
+  {% with amount=offer.public_total_amount %}{% if amount != None %}<dt>Totaal</dt><dd>{{ offer.currency }} {{ amount }}</dd>{% endif %}{% endwith %}
+  {% if offer.public_offer_date %}<dt>Offertedatum</dt><dd>{{ offer.public_offer_date }}</dd>{% endif %}
+  {% if offer.public_country %}<dt>Land</dt><dd>{{ offer.public_country }}</dd>{% endif %}
+  {% if offer.public_region %}<dt>Regio</dt><dd>{{ offer.public_region }}</dd>{% endif %}
+  {% if offer.public_municipality %}<dt>Gemeente</dt><dd>{{ offer.public_municipality }}</dd>{% endif %}
 </dl>
 {% if source_url %}<a class="source-link" href="{{ source_url }}" rel="noopener noreferrer">Bekijk de oorspronkelijke bron</a>{% endif %}
 {% endblock %}

@@ -2,9 +2,19 @@ from pathlib import Path
 
 import pytest
 from django.contrib import admin
+from django.core.exceptions import ValidationError
 from django.core.management import call_command
+from django.utils import timezone
 
-from offers.models import ExtractionEvidence, Offer, OfferItem, OfferStatus, PriceLine
+from offers.models import (
+    ExtractionEvidence,
+    ItemAttribute,
+    Offer,
+    OfferItem,
+    OfferStatus,
+    PriceLine,
+)
+from sources.models import SourceRecord, SourceType
 from taxonomy.models import AttributeDefinition, Category
 
 
@@ -26,7 +36,9 @@ def test_clean_fixture_import_populates_public_home(client):
 def test_domain_models_are_registered_in_searchable_admin_screens():
     registry = admin.site._registry
 
-    assert {Offer, OfferItem, PriceLine, ExtractionEvidence}.issubset(registry)
+    assert {Offer, OfferItem, ItemAttribute, PriceLine, ExtractionEvidence}.issubset(
+        registry
+    )
     assert {Category, AttributeDefinition}.issubset(registry)
 
     offer_admin = registry[Offer]
@@ -73,3 +85,52 @@ def test_domain_models_are_registered_in_searchable_admin_screens():
     )
     assert attribute_admin.list_filter == ("category", "data_type")
     assert attribute_admin.search_fields == ("name", "key")
+
+    assert registry[ItemAttribute].list_display == (
+        "item",
+        "definition",
+        "confidence",
+    )
+    assert registry[OfferItem].search_fields == (
+        "description",
+        "brand",
+        "model",
+        "offer__title",
+        "offer__source__external_id",
+    )
+    assert registry[PriceLine].search_fields == (
+        "description",
+        "offer__title",
+        "offer__source__external_id",
+    )
+    assert registry[ExtractionEvidence].list_filter == (
+        "method",
+        "pipeline_version",
+        "confidence",
+    )
+
+
+@pytest.mark.django_db
+def test_offer_admin_revalidates_taxonomy_before_saving():
+    category = Category.objects.create(name="Energie", slug="energie")
+    other = Category.objects.create(name="Bouw", slug="bouw")
+    wrong_subcategory = Category.objects.create(
+        name="Dak", slug="dak", parent=other
+    )
+    source = SourceRecord.objects.create(
+        source_type=SourceType.FIXTURE,
+        external_id="admin-invalid",
+        canonical_url="https://example.invalid/admin-invalid",
+        published_at=timezone.now(),
+    )
+    offer = Offer(
+        source=source,
+        title="Ongeldige offerte",
+        summary="Verkeerde taxonomie",
+        category=category,
+        subcategory=wrong_subcategory,
+        status=OfferStatus.PUBLISHED,
+    )
+
+    with pytest.raises(ValidationError):
+        admin.site._registry[Offer].save_model(None, offer, None, change=False)

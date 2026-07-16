@@ -64,6 +64,9 @@ def make_offer(
     country="NL",
     offer_date=date(2024, 3, 2),
     amount_confidence=Decimal("0.95"),
+    offer_date_confidence=Decimal("0.95"),
+    location_confidence=Decimal("0.95"),
+    municipality="",
 ):
     source = SourceRecord.objects.create(
         source_type=SourceType.FIXTURE,
@@ -81,7 +84,10 @@ def make_offer(
         currency="EUR",
         amount_confidence=amount_confidence,
         offer_date=offer_date,
+        offer_date_confidence=offer_date_confidence,
         country=country,
+        municipality=municipality,
+        location_confidence=location_confidence,
     )
 
 
@@ -273,6 +279,141 @@ def test_amount_at_public_confidence_is_visible(client, published_offer, path):
     response = client.get(path.format(pk=published_offer.pk))
 
     assert "EUR 4200,00" in response.content.decode()
+
+
+@pytest.mark.parametrize("confidence", [None, Decimal("0.899")])
+@pytest.mark.parametrize("path", ["/", "/offertes/{pk}/"])
+def test_date_and_location_below_public_confidence_are_hidden(
+    client, published_offer, path, confidence
+):
+    published_offer.offer_date_confidence = confidence
+    published_offer.location_confidence = confidence
+    published_offer.municipality = "Mechelen"
+    published_offer.save(
+        update_fields=[
+            "offer_date_confidence",
+            "location_confidence",
+            "municipality",
+        ]
+    )
+
+    body = client.get(path.format(pk=published_offer.pk)).content.decode()
+
+    assert "1 juni 2025" not in body
+    assert "BE" not in body
+    assert "Antwerpen" not in body
+    assert "Mechelen" not in body
+
+
+@pytest.mark.parametrize("path", ["/", "/offertes/{pk}/"])
+def test_date_and_complete_location_at_public_confidence_are_visible(
+    client, published_offer, path
+):
+    published_offer.offer_date_confidence = Decimal("0.900")
+    published_offer.location_confidence = Decimal("0.900")
+    published_offer.municipality = "Mechelen"
+    published_offer.save(
+        update_fields=[
+            "offer_date_confidence",
+            "location_confidence",
+            "municipality",
+        ]
+    )
+
+    body = client.get(path.format(pk=published_offer.pk)).content.decode()
+
+    assert "1 juni 2025" in body
+    assert "BE" in body
+    assert "Antwerpen" in body
+    assert "Mechelen" in body
+
+
+@pytest.mark.parametrize("confidence", [None, Decimal("0.899")])
+def test_country_filter_does_not_reveal_low_confidence_location(
+    client, published_offer, confidence
+):
+    published_offer.location_confidence = confidence
+    published_offer.save(update_fields=["location_confidence"])
+
+    body = client.get("/", {"country": "BE"}).content.decode()
+
+    assert published_offer.title not in body
+
+
+@pytest.mark.parametrize("confidence", [None, Decimal("0.899")])
+def test_year_filter_does_not_reveal_low_confidence_date(
+    client, published_offer, confidence
+):
+    published_offer.offer_date_confidence = confidence
+    published_offer.save(update_fields=["offer_date_confidence"])
+
+    body = client.get("/", {"year": "2025"}).content.decode()
+
+    assert published_offer.title not in body
+
+
+def test_zero_total_is_visible_when_confidence_is_high(client, published_offer):
+    published_offer.total_amount = Decimal("0.00")
+    published_offer.save(update_fields=["total_amount"])
+
+    list_body = client.get("/").content.decode()
+    detail_body = client.get(f"/offertes/{published_offer.pk}/").content.decode()
+
+    assert "EUR 0,00" in list_body
+    assert "EUR 0,00" in detail_body
+
+
+@pytest.mark.parametrize(
+    "canonical_url",
+    [
+        "https://user:secret@example.invalid/public-001",
+        "https://example.invalid\\@evil.invalid/public-001",
+        "https://exa mple.invalid/public-001",
+        "https://example.invalid/public-001\nmalicious",
+        "https://not-fixture.example/public-001",
+    ],
+)
+def test_detail_omits_credentials_malformed_and_non_fixture_source_links(
+    client, published_offer, canonical_url
+):
+    published_offer.source.canonical_url = canonical_url
+    published_offer.source.save(update_fields=["canonical_url"])
+
+    body = client.get(f"/offertes/{published_offer.pk}/").content.decode()
+
+    assert 'class="source-link"' not in body
+
+
+@pytest.mark.django_db
+def test_offer_list_paginates_twenty_and_preserves_filters(
+    client, category, django_assert_num_queries
+):
+    for index in range(21):
+        make_offer(
+            category=category,
+            external_id=f"page-{index:02d}",
+            title=f"Zoekterm offerte {index:02d}",
+            country="NL",
+        )
+
+    with django_assert_num_queries(2):
+        response = client.get(
+            "/", {"q": "Zoekterm", "country": "NL", "page": "2"}
+        )
+
+    body = response.content.decode()
+    assert response.status_code == 200
+    assert body.count('class="offer-card"') == 1
+    assert "q=Zoekterm&amp;country=NL&amp;page=1" in body
+
+
+def test_search_input_is_limited_to_two_hundred_characters(client, published_offer):
+    query = "a" * 250
+
+    response = client.get("/", {"q": query})
+
+    assert response.status_code == 200
+    assert response.context["query"] == "a" * 200
 
 
 def test_disclosure_is_present_on_list_and_detail(client, published_offer):

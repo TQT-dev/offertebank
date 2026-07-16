@@ -17,7 +17,18 @@ dev = [
   "pytest-django>=4.12,<5",
 ]
 
+[tool.setuptools.packages.find]
+include = [
+  "offerte_site*",
+  "sources*",
+  "taxonomy*",
+  "offers*",
+  "ingestion*",
+  "public*",
+]
+exclude = ["tests*", "docs*", "tmp*"]
+
 [tool.pytest.ini_options]
 DJANGO_SETTINGS_MODULE = "offerte_site.settings"
 python_files = ["test_*.py"]
-addopts = "-q"
+addopts = "-q --import-mode=importlib -p no:cacheprovider"
