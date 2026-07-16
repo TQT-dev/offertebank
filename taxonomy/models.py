@@ -23,7 +23,15 @@ class Category(models.Model):
     is_fallback = models.BooleanField(default=False)
 
     def clean(self) -> None:
-        if self.parent_id and self.parent.parent_id:
+        if not self.parent_id:
+            return
+
+        try:
+            parent = self.parent
+        except Category.DoesNotExist:
+            return
+
+        if parent.parent_id:
             raise ValidationError(
                 {"parent": "Er is maximaal één subcategorieniveau toegestaan."}
             )

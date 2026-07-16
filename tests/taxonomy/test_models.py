@@ -1,5 +1,6 @@
 import pytest
 from django.core.exceptions import ValidationError
+from django.db import IntegrityError, transaction
 from taxonomy.models import AttributeDataType, AttributeDefinition, Category
 
 
@@ -10,6 +11,31 @@ def test_category_supports_one_subcategory_level():
     nested = Category(name="Residentieel", slug="residentieel", parent=solar)
     with pytest.raises(ValidationError):
         nested.full_clean()
+
+
+@pytest.mark.django_db
+def test_category_with_missing_parent_id_raises_validation_error():
+    category = Category(name="Zonnepanelen", slug="zonnepanelen", parent_id=999_999)
+
+    with pytest.raises(ValidationError) as exc_info:
+        category.full_clean()
+
+    assert "parent" in exc_info.value.message_dict
+
+
+@pytest.mark.django_db
+def test_root_category_passes_full_clean():
+    category = Category(name="Energie", slug="energie")
+
+    category.full_clean()
+
+
+@pytest.mark.django_db
+def test_direct_subcategory_passes_full_clean():
+    energy = Category.objects.create(name="Energie", slug="energie")
+    solar = Category(name="Zonnepanelen", slug="zonnepanelen", parent=energy)
+
+    solar.full_clean()
 
 
 @pytest.mark.django_db
@@ -31,3 +57,34 @@ def test_attribute_key_is_unique_per_category():
     )
     with pytest.raises(ValidationError):
         duplicate.validate_constraints()
+
+
+@pytest.mark.django_db
+def test_attribute_key_database_constraint_is_enforced_per_category():
+    solar = Category.objects.create(name="Zonnepanelen", slug="zonnepanelen")
+    values = {
+        "category": solar,
+        "name": "Vermogen",
+        "key": "vermogen",
+        "data_type": AttributeDataType.DECIMAL,
+        "unit": "Wp",
+    }
+    AttributeDefinition.objects.create(**values)
+
+    with pytest.raises(IntegrityError), transaction.atomic():
+        AttributeDefinition.objects.create(**values)
+
+
+@pytest.mark.django_db
+def test_attribute_key_may_be_reused_in_different_categories():
+    solar = Category.objects.create(name="Zonnepanelen", slug="zonnepanelen")
+    wind = Category.objects.create(name="Windenergie", slug="windenergie")
+    values = {
+        "name": "Vermogen",
+        "key": "vermogen",
+        "data_type": AttributeDataType.DECIMAL,
+        "unit": "W",
+    }
+
+    AttributeDefinition.objects.create(category=solar, **values)
+    AttributeDefinition.objects.create(category=wind, **values)
