@@ -183,6 +183,81 @@ def test_related_model_confidence_fields_are_bounded(
         assert "confidence" in exc_info.value.message_dict
 
 
+@pytest.mark.parametrize("boundary", [Decimal("0.000"), Decimal("1.000")])
+@pytest.mark.parametrize(
+    ("model_name", "field_name"),
+    [
+        ("offer", "amount_confidence"),
+        ("offer", "offer_date_confidence"),
+        ("offer", "location_confidence"),
+        ("item", "confidence"),
+        ("attribute", "confidence"),
+        ("price_line", "confidence"),
+        ("evidence", "confidence"),
+    ],
+)
+def test_confidence_fields_accept_inclusive_boundaries(
+    offer, category, model_name, field_name, boundary
+):
+    if model_name == "offer":
+        instance = offer
+    elif model_name == "item":
+        instance = OfferItem(
+            offer=offer,
+            item_type="paneel",
+            description="Paneel",
+            confidence=Decimal("0.500"),
+        )
+    elif model_name == "attribute":
+        item = OfferItem.objects.create(
+            offer=offer,
+            item_type="paneel",
+            description="Paneel",
+            confidence=Decimal("0.500"),
+        )
+        definition = AttributeDefinition.objects.create(
+            category=category,
+            name="Vermogen",
+            key="vermogen",
+            data_type=AttributeDataType.INTEGER,
+            unit="Wp",
+        )
+        instance = ItemAttribute(
+            item=item,
+            definition=definition,
+            value=400,
+            confidence=Decimal("0.500"),
+        )
+    elif model_name == "price_line":
+        instance = PriceLine(
+            offer=offer,
+            line_type=PriceLineType.MATERIAL,
+            description="Paneel",
+            amount=Decimal("5000"),
+            currency="EUR",
+            confidence=Decimal("0.500"),
+        )
+    else:
+        instance = ExtractionEvidence(
+            offer=offer,
+            field_path="total_amount",
+            confidence=Decimal("0.500"),
+            method="fixture",
+            pipeline_version=1,
+        )
+
+    setattr(instance, field_name, boundary)
+
+    instance.full_clean()
+
+
+def test_offer_category_is_protected_from_deletion(offer):
+    with pytest.raises(ProtectedError) as exc_info:
+        offer.category.delete()
+
+    assert offer in exc_info.value.protected_objects
+
+
 def test_offer_relations_use_protect_and_cascade_delete_behaviour(offer, category):
     subcategory = Category.objects.create(
         name="Zonnepanelen",
@@ -204,7 +279,7 @@ def test_offer_relations_use_protect_and_cascade_delete_behaviour(offer, categor
         data_type=AttributeDataType.INTEGER,
         unit="Wp",
     )
-    ItemAttribute.objects.create(
+    attribute = ItemAttribute.objects.create(
         item=item,
         definition=definition,
         value=400,
@@ -218,19 +293,26 @@ def test_offer_relations_use_protect_and_cascade_delete_behaviour(offer, categor
         currency="EUR",
         confidence=Decimal("0.99"),
     )
-    ExtractionEvidence.objects.create(
+    evidence_value = {"amount": "7800.00", "currency": "EUR"}
+    evidence = ExtractionEvidence.objects.create(
         offer=offer,
         field_path="total_amount",
-        normalized_value="7800.00",
+        normalized_value=evidence_value,
         confidence=Decimal("0.99"),
         method="fixture",
         pipeline_version=1,
     )
 
+    attribute.refresh_from_db()
+    evidence.refresh_from_db()
+
+    assert isinstance(attribute.value, int)
+    assert attribute.value == 400
+    assert isinstance(evidence.normalized_value, dict)
+    assert evidence.normalized_value == evidence_value
+
     with pytest.raises(ProtectedError):
         offer.source.delete()
-    with pytest.raises(ProtectedError):
-        category.delete()
     with pytest.raises(ProtectedError):
         subcategory.delete()
     with pytest.raises(ProtectedError):
