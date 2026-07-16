@@ -14,6 +14,7 @@ INSTALLED_APPS = [
     "django.contrib.messages",
     "django.contrib.staticfiles",
     "sources",
+    "taxonomy",
 ]
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
