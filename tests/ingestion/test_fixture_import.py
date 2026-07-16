@@ -1,4 +1,6 @@
-from dataclasses import replace
+import json
+from dataclasses import fields, replace
+from decimal import Decimal
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -13,6 +15,139 @@ from sources.models import SourceRecord, SourceType
 
 
 FIXTURE_PATH = Path("fixtures/offers.json")
+VALID_ROW = {
+    "external_id": "test-001",
+    "canonical_url": "https://example.invalid/offers/test-001",
+    "published_at": "2025-05-03T10:00:00+02:00",
+    "title": "Fictieve testofferte",
+    "summary": "Fictieve offerte voor loadertests.",
+    "category_slug": "testcategorie",
+    "category_name": "Testcategorie",
+    "total_amount": "100.00",
+    "currency": "EUR",
+    "amount_confidence": "0.90",
+    "offer_date": "2025-05-01",
+    "offer_date_confidence": "0.90",
+    "country": "NL",
+    "region": "Testregio",
+    "municipality": "Testgemeente",
+    "location_confidence": "0.90",
+}
+
+
+@pytest.fixture
+def fixture_file():
+    path = Path("tests/ingestion/.fixture-input.json")
+
+    def write(payload):
+        path.write_text(json.dumps(payload), encoding="utf-8")
+        return path
+
+    yield write
+    path.unlink(missing_ok=True)
+
+
+@pytest.mark.parametrize(
+    "field_name",
+    [
+        "total_amount",
+        "amount_confidence",
+        "offer_date_confidence",
+        "location_confidence",
+    ],
+)
+@pytest.mark.parametrize(
+    ("raw_value", "expected"),
+    [(0, Decimal("0")), ("0", Decimal("0")), (None, None)],
+)
+def test_optional_decimal_fields_distinguish_zero_from_null(
+    fixture_file,
+    field_name,
+    raw_value,
+    expected,
+):
+    row = {**VALID_ROW, field_name: raw_value}
+
+    fixture = load_fixture_offers(fixture_file([row]))[0]
+
+    assert getattr(fixture, field_name) == expected
+
+
+def test_loader_rejects_non_list_json_root(fixture_file):
+    with pytest.raises(ValueError, match=r"root.*list"):
+        load_fixture_offers(fixture_file(VALID_ROW))
+
+
+def test_loader_rejects_non_object_record_with_row_index(fixture_file):
+    with pytest.raises(ValueError, match=r"row 0.*object"):
+        load_fixture_offers(fixture_file(["not-an-object"]))
+
+
+@pytest.mark.parametrize(
+    "missing_field",
+    [
+        "external_id",
+        "canonical_url",
+        "published_at",
+        "title",
+        "summary",
+        "category_slug",
+        "category_name",
+    ],
+)
+def test_loader_rejects_missing_required_field_with_context(
+    fixture_file,
+    missing_field,
+):
+    row = {**VALID_ROW}
+    del row[missing_field]
+
+    with pytest.raises(ValueError) as error:
+        load_fixture_offers(fixture_file([row]))
+
+    assert missing_field in str(error.value)
+    assert ("test-001" if missing_field != "external_id" else "row 0") in str(
+        error.value
+    )
+
+
+@pytest.mark.parametrize(
+    ("field_name", "invalid_value", "expected_type"),
+    [
+        ("total_amount", "not-a-decimal", "decimal"),
+        ("offer_date", "not-a-date", "date"),
+        ("published_at", "not-a-datetime", "datetime"),
+    ],
+)
+def test_loader_rejects_invalid_typed_value_with_field_and_external_id(
+    fixture_file,
+    field_name,
+    invalid_value,
+    expected_type,
+):
+    row = {**VALID_ROW, field_name: invalid_value}
+
+    with pytest.raises(ValueError) as error:
+        load_fixture_offers(fixture_file([row]))
+
+    message = str(error.value)
+    assert "test-001" in message
+    assert field_name in message
+    assert expected_type in message.lower()
+
+
+def test_loader_rejects_naive_published_at_with_field_and_external_id(
+    fixture_file,
+):
+    row = {**VALID_ROW, "published_at": "2025-05-03T10:00:00"}
+
+    with pytest.raises(ValueError) as error:
+        load_fixture_offers(fixture_file([row]))
+
+    message = str(error.value)
+    assert "test-001" in message
+    assert "published_at" in message
+    assert "timezone offset" in message.lower()
 
 
 @pytest.mark.django_db
@@ -102,9 +237,30 @@ def test_all_three_fixture_records_are_fictional_and_privacy_safe():
 
     for fixture in fixtures:
         parsed_url = urlsplit(fixture.canonical_url)
+        values_by_field = {
+            field.name: getattr(fixture, field.name) for field in fields(fixture)
+        }
         searchable_text = " ".join(
-            [fixture.external_id, fixture.title, fixture.summary, fixture.canonical_url]
+            str(value) for value in values_by_field.values() if value is not None
         ).lower()
+        assert set(values_by_field) == {
+            "external_id",
+            "canonical_url",
+            "published_at",
+            "title",
+            "summary",
+            "category_slug",
+            "category_name",
+            "total_amount",
+            "currency",
+            "amount_confidence",
+            "offer_date",
+            "offer_date_confidence",
+            "country",
+            "region",
+            "municipality",
+            "location_confidence",
+        }
         assert parsed_url.hostname == "example.invalid"
         assert parsed_url.username is None
         assert parsed_url.password is None
