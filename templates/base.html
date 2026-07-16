@@ -1,0 +1,16 @@
+{% load static %}
+<!doctype html>
+<html lang="nl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Offertebank{% endblock %}</title>
+  <link rel="stylesheet" href="{% static 'css/site.css' %}">
+</head>
+<body>
+  <a class="skip-link" href="#inhoud">Ga naar de inhoud</a>
+  <header><a href="/">Offertebank</a></header>
+  <main id="inhoud">{% block content %}{% endblock %}</main>
+  <footer>Fictieve lokale demonstratie — geen commercieel gebruik.</footer>
+</body>
+</html>

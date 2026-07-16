@@ -17,6 +17,7 @@ INSTALLED_APPS = [
     "taxonomy",
     "offers",
     "ingestion",
+    "public",
 ]
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",

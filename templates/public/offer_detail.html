@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}{{ offer.title }} | Offertebank{% endblock %}
+{% block content %}
+<a href="/">← Terug naar alle offertes</a>
+<h1>{{ offer.title }}</h1>
+<p class="disclosure">Deze gegevens zijn automatisch herkend. Controleer de oorspronkelijke offerte via Reddit of de bronlink.</p>
+<p>{{ offer.summary }}</p>
+<dl>
+  <dt>Categorie</dt><dd>{{ offer.category.name }}</dd>
+  {% if offer.public_total_amount %}<dt>Totaal</dt><dd>{{ offer.currency }} {{ offer.public_total_amount }}</dd>{% endif %}
+  {% if offer.offer_date %}<dt>Offertedatum</dt><dd>{{ offer.offer_date }}</dd>{% endif %}
+  {% if offer.country %}<dt>Land</dt><dd>{{ offer.country }}</dd>{% endif %}
+  {% if offer.region %}<dt>Regio</dt><dd>{{ offer.region }}</dd>{% endif %}
+</dl>
+<a class="source-link" href="{{ offer.source.canonical_url }}" rel="noopener noreferrer">Bekijk de oorspronkelijke bron</a>
+{% endblock %}

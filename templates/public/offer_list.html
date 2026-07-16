@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}Offertes | Offertebank{% endblock %}
+{% block content %}
+<h1>Vergelijk offertes</h1>
+<p class="disclosure">Deze gegevens zijn automatisch herkend. Controleer de oorspronkelijke offerte via Reddit of de bronlink.</p>
+<form method="get" class="filters">
+  <label>Zoeken <input name="q" value="{{ request.GET.q }}"></label>
+  <label>Categorie <input name="category" value="{{ request.GET.category }}"></label>
+  <label>Land <input name="country" maxlength="2" value="{{ request.GET.country }}"></label>
+  <label>Jaar <input name="year" inputmode="numeric" value="{{ request.GET.year }}"></label>
+  <button type="submit">Filteren</button>
+</form>
+<div class="offer-grid">
+  {% for offer in offers %}
+    <article class="offer-card">
+      <p>{{ offer.category.name }}</p>
+      <h2><a href="{% url 'public:offer_detail' offer.pk %}">{{ offer.title }}</a></h2>
+      <p>{{ offer.summary }}</p>
+      {% if offer.public_total_amount %}<p class="price">{{ offer.currency }} {{ offer.public_total_amount }}</p>{% endif %}
+      {% if offer.offer_date %}<p>Offertedatum: {{ offer.offer_date }} ({{ offer.offer_date|timesince }} geleden)</p>{% endif %}
+      {% if offer.country %}<p>Locatie: {{ offer.country }}{% if offer.region %}, {{ offer.region }}{% endif %}</p>{% endif %}
+    </article>
+  {% empty %}
+    <p>Geen offertes gevonden.</p>
+  {% endfor %}
+</div>
+{% endblock %}
