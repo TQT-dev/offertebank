@@ -46,3 +46,19 @@
 - Countrytests bewijzen zowel een NL-match als uitsluiting van BE en vice versa.
 - Globale `border-box`, begrensde grid-items en inputs, plus 2-koloms tablet- en 5-koloms desktopbreakpoints voorkomen geforceerde filteroverflow.
 - Er zijn geen JavaScript-, framework-, Reddit-call-, PII- of modelwijzigingen toegevoegd.
+
+## Kalenderjaargrens
+
+### RED → GREEN
+
+- RED: de gerichte jaarsuite gaf `1 failed, 13 passed`; `year=0000` veroorzaakte een `ValueError` vanuit Django's datumlookup en daarmee een 500.
+- GREEN: dezelfde jaarsuite gaf `14 passed`; de volledige public-suite gaf `47 passed`.
+- Volledige suite: `\.venv\Scripts\python -m pytest tests -v --import-mode=importlib -p no:cacheprovider` gaf `114 passed`.
+- Django: `\.venv\Scripts\python manage.py check` gaf `System check identified no issues (0 silenced)`.
+
+### Commit en self-review
+
+- Focused commit: `fix: reject invalid calendar year`.
+- De regex begrenst invoer vóór conversie tot exact vier ASCII-cijfers; de aanvullende bereikcheck laat alleen kalenderjaren 1–9999 door naar de ORM.
+- Regressietests bewijzen dat `0000` veilig wordt genegeerd en dat de inclusieve geldige grenzen `0001` en `9999` worden toegepast.
+- Alleen de jaarvalidatie, public-viewtests en dit rapport zijn gewijzigd.

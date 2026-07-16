@@ -35,7 +35,9 @@ def offer_list(request):
         offers = offers.filter(country=country)
     if year := request.GET.get("year", ""):
         if YEAR_PATTERN.fullmatch(year):
-            offers = offers.filter(offer_date__year=int(year))
+            year_value = int(year)
+            if 1 <= year_value <= 9999:
+                offers = offers.filter(offer_date__year=year_value)
     return render(
         request,
         "public/offer_list.html",

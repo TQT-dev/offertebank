@@ -179,6 +179,7 @@ def test_year_filter_uses_offer_date_year(client, published_offer):
         "-1",
         "",
         "0",
+        "0000",
         "²",
         "025",
         "02024",
@@ -198,6 +199,19 @@ def test_four_ascii_digit_year_is_applied(client, published_offer):
 
     assert published_offer.title in matching.content.decode()
     assert published_offer.title not in non_matching.content.decode()
+
+
+@pytest.mark.parametrize("year", ["0001", "9999"])
+def test_four_ascii_digit_calendar_year_boundaries_are_applied(
+    client, published_offer, year
+):
+    published_offer.offer_date = date(int(year), 1, 1)
+    published_offer.save(update_fields=["offer_date"])
+
+    response = client.get("/", {"year": year})
+
+    assert response.status_code == 200
+    assert published_offer.title in response.content.decode()
 
 
 @pytest.mark.parametrize(
