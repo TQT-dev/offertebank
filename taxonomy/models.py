@@ -40,6 +40,21 @@ class Category(models.Model):
 
     def clean(self) -> None:
         if self.pk:
+            parent_changed_with_children = (
+                self.parent_id
+                and Category.objects.filter(pk=self.pk, children__isnull=False)
+                .exclude(parent_id=self.parent_id)
+                .exists()
+            )
+            if parent_changed_with_children:
+                raise ValidationError(
+                    {
+                        "parent": (
+                            "Een categorie met subcategorieën kan zelf geen "
+                            "subcategorie worden."
+                        )
+                    }
+                )
             Offer = apps.get_model("offers", "Offer")
             if self.parent_id and Offer.objects.filter(category_id=self.pk).exists():
                 raise ValidationError(

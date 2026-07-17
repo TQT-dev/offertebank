@@ -214,6 +214,37 @@ def test_root_category_parent_change_rejects_existing_offer_and_rolls_back():
 
 
 @pytest.mark.django_db
+def test_root_category_with_children_cannot_be_moved_below_another_root():
+    energy = Category.objects.create(name="Energie", slug="energie")
+    Category.objects.create(
+        name="Zonnepanelen", slug="zonnepanelen", parent=energy
+    )
+    other = Category.objects.create(name="Bouw", slug="bouw")
+
+    with pytest.raises(ValidationError), transaction.atomic():
+        energy.parent = other
+        energy.full_clean()
+        energy.save(update_fields=["parent"])
+
+    energy.refresh_from_db()
+    assert energy.parent is None
+
+
+@pytest.mark.django_db
+def test_root_category_without_children_can_be_moved_below_another_root():
+    energy = Category.objects.create(name="Energie", slug="energie")
+    other = Category.objects.create(name="Bouw", slug="bouw")
+
+    with transaction.atomic():
+        energy.parent = other
+        energy.full_clean()
+        energy.save(update_fields=["parent"])
+
+    energy.refresh_from_db()
+    assert energy.parent == other
+
+
+@pytest.mark.django_db
 def test_subcategory_parent_change_rejects_existing_offer_and_rolls_back():
     energy = Category.objects.create(name="Energie", slug="energie")
     other = Category.objects.create(name="Bouw", slug="bouw")

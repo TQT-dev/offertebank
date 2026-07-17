@@ -4,6 +4,7 @@ import pytest
 from django.contrib import admin
 from django.core.exceptions import ValidationError
 from django.core.management import call_command
+from django.db import transaction
 from django.utils import timezone
 
 from offers.models import (
@@ -205,3 +206,21 @@ def test_taxonomy_admins_revalidate_cross_table_invariants():
     root.parent = other
     with pytest.raises(ValidationError):
         admin.site._registry[Category].save_model(None, root, None, change=True)
+
+
+@pytest.mark.django_db
+def test_category_admin_rejects_moving_root_with_children_and_rolls_back():
+    root = Category.objects.create(name="Energie", slug="energie")
+    Category.objects.create(
+        name="Zonnepanelen", slug="zonnepanelen", parent=root
+    )
+    other = Category.objects.create(name="Bouw", slug="bouw")
+
+    with pytest.raises(ValidationError), transaction.atomic():
+        root.parent = other
+        admin.site._registry[Category].save_model(
+            None, root, None, change=True
+        )
+
+    root.refresh_from_db()
+    assert root.parent is None
