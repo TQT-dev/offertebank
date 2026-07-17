@@ -1,5 +1,7 @@
+from django.apps import apps
 from django.core.exceptions import ValidationError
 from django.db import models
+from django.db.models import Q
 
 
 class AttributeDataType(models.TextChoices):
@@ -37,6 +39,27 @@ class Category(models.Model):
         ]
 
     def clean(self) -> None:
+        if self.pk:
+            Offer = apps.get_model("offers", "Offer")
+            if self.parent_id and Offer.objects.filter(category_id=self.pk).exists():
+                raise ValidationError(
+                    {
+                        "parent": (
+                            "Een gebruikte hoofdcategorie kan geen subcategorie worden."
+                        )
+                    }
+                )
+            if Offer.objects.filter(subcategory_id=self.pk).exclude(
+                category_id=self.parent_id
+            ).exists():
+                raise ValidationError(
+                    {
+                        "parent": (
+                            "De nieuwe bovenliggende categorie past niet bij "
+                            "bestaande offertes."
+                        )
+                    }
+                )
         if self.is_fallback and (not self.is_active or self.parent_id is not None):
             raise ValidationError(
                 {"is_fallback": "De fallbackcategorie moet actief en een hoofdcategorie zijn."}
@@ -76,3 +99,22 @@ class AttributeDefinition(models.Model):
                 name="unique_attribute_key_per_category",
             )
         ]
+
+    def clean(self) -> None:
+        if not self.pk or not self.category_id:
+            return
+
+        ItemAttribute = apps.get_model("offers", "ItemAttribute")
+        allowed_taxonomy = Q(item__offer__category_id=self.category_id) | Q(
+            item__offer__subcategory_id=self.category_id
+        )
+        if ItemAttribute.objects.filter(definition_id=self.pk).exclude(
+            allowed_taxonomy
+        ).exists():
+            raise ValidationError(
+                {
+                    "category": (
+                        "Bestaande eigenschappen horen niet bij deze categorie."
+                    )
+                }
+            )

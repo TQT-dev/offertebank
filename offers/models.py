@@ -107,6 +107,12 @@ class Offer(models.Model):
 
     def clean(self) -> None:
         errors = {}
+        if self.category_id:
+            try:
+                if self.category.parent_id is not None:
+                    errors["category"] = "De hoofdcategorie moet een rootcategorie zijn."
+            except self._meta.get_field("category").remote_field.model.DoesNotExist:
+                pass
         if self.subcategory_id:
             try:
                 if self.subcategory.parent_id != self.category_id:
@@ -115,6 +121,18 @@ class Offer(models.Model):
                     )
             except self._meta.get_field("subcategory").remote_field.model.DoesNotExist:
                 pass
+        if self.pk:
+            allowed_category_ids = {
+                category_id
+                for category_id in (self.category_id, self.subcategory_id)
+                if category_id is not None
+            }
+            if ItemAttribute.objects.filter(item__offer_id=self.pk).exclude(
+                definition__category_id__in=allowed_category_ids
+            ).exists():
+                errors["category"] = (
+                    "Bestaande eigenschappen horen niet bij de nieuwe taxonomie."
+                )
         if (
             (self.total_amount is None) != (self.currency == "")
             or (self.total_amount is None) != (self.amount_confidence is None)

@@ -3,6 +3,7 @@ from urllib.parse import urlsplit
 
 from django.core.paginator import Paginator
 from django.db.models import Q
+from django.http import QueryDict
 from django.shortcuts import get_object_or_404, render
 
 from offers.models import HIGH_CONFIDENCE, Offer, OfferStatus
@@ -46,18 +47,22 @@ def offer_list(request):
         "source", "category"
     )
     query = request.GET.get("q", "").strip()[:MAX_SEARCH_LENGTH]
+    query_params = QueryDict(mutable=True)
     if query:
         offers = offers.filter(
             Q(title__icontains=query) | Q(summary__icontains=query)
         )
-    if category := request.GET.get("category", ""):
+        query_params["q"] = query
+    if category := request.GET.get("category", "").strip():
         offers = offers.filter(category__slug=category)
-    if country := request.GET.get("country", ""):
+        query_params["category"] = category
+    if country := request.GET.get("country", "").strip().upper():
         offers = offers.filter(
             country=country,
             location_confidence__gte=HIGH_CONFIDENCE,
         )
-    if year := request.GET.get("year", ""):
+        query_params["country"] = country
+    if year := request.GET.get("year", "").strip():
         if YEAR_PATTERN.fullmatch(year):
             year_value = int(year)
             if 1 <= year_value <= 9999:
@@ -65,8 +70,7 @@ def offer_list(request):
                     offer_date__year=year_value,
                     offer_date_confidence__gte=HIGH_CONFIDENCE,
                 )
-    query_params = request.GET.copy()
-    query_params.pop("page", None)
+                query_params["year"] = year
     page = Paginator(offers.order_by("-source__published_at"), 20).get_page(
         request.GET.get("page")
     )

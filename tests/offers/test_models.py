@@ -3,7 +3,7 @@ from decimal import Decimal
 
 import pytest
 from django.core.exceptions import ValidationError
-from django.db import IntegrityError
+from django.db import IntegrityError, transaction
 from django.db.models.deletion import ProtectedError
 from django.utils import timezone
 
@@ -373,6 +373,54 @@ def test_offer_subcategory_cannot_be_a_root_category(offer):
         offer.full_clean()
 
     assert "subcategory" in exc_info.value.message_dict
+
+
+def test_offer_category_must_be_a_root_category(offer, category):
+    nested = Category.objects.create(
+        name="Zonnepanelen", slug="zonnepanelen", parent=category
+    )
+    offer.category = nested
+
+    with pytest.raises(ValidationError) as exc_info:
+        offer.full_clean()
+
+    assert "category" in exc_info.value.message_dict
+
+
+def test_offer_taxonomy_change_rejects_existing_item_attribute_and_rolls_back(
+    offer, category
+):
+    subcategory = Category.objects.create(
+        name="Zonnepanelen", slug="zonnepanelen", parent=category
+    )
+    offer.subcategory = subcategory
+    offer.save(update_fields=["subcategory"])
+    item = OfferItem.objects.create(
+        offer=offer,
+        item_type="paneel",
+        description="Paneel",
+        confidence=Decimal("0.950"),
+    )
+    definition = AttributeDefinition.objects.create(
+        category=subcategory,
+        name="Vermogen",
+        key="vermogen",
+        data_type=AttributeDataType.INTEGER,
+    )
+    ItemAttribute.objects.create(
+        item=item,
+        definition=definition,
+        value=400,
+        confidence=Decimal("0.950"),
+    )
+
+    with pytest.raises(ValidationError), transaction.atomic():
+        offer.subcategory = None
+        offer.full_clean()
+        offer.save(update_fields=["subcategory"])
+
+    offer.refresh_from_db()
+    assert offer.subcategory == subcategory
 
 
 @pytest.mark.parametrize(

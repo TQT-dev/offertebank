@@ -416,6 +416,44 @@ def test_search_input_is_limited_to_two_hundred_characters(client, published_off
     assert response.context["query"] == "a" * 200
 
 
+@pytest.mark.django_db
+def test_pagination_uses_only_normalized_allowed_filters(client, category):
+    query = "zoek term " * 25
+    bounded_query = query.strip()[:200]
+    for index in range(21):
+        make_offer(
+            category=category,
+            external_id=f"bounded-page-{index:02d}",
+            title=f"Offerte {index:02d}",
+            summary=bounded_query,
+            country="NL",
+            offer_date=date(2024, 3, 2),
+        )
+
+    response = client.get(
+        "/",
+        {
+            "q": query,
+            "category": category.slug,
+            "country": "NL",
+            "year": "2024",
+            "ignored": "niet-behouden",
+            "page": "2",
+        },
+    )
+
+    body = response.content.decode()
+    encoded_query = bounded_query.replace(" ", "+")
+    assert response.status_code == 200
+    assert body.count('class="offer-card"') == 1
+    assert (
+        f"q={encoded_query}&amp;category={category.slug}&amp;country=NL"
+        "&amp;year=2024&amp;page=1"
+    ) in body
+    assert query.replace(" ", "+") not in body
+    assert "ignored=" not in body
+
+
 def test_disclosure_is_present_on_list_and_detail(client, published_offer):
     list_response = client.get("/")
     detail_response = client.get(f"/offertes/{published_offer.pk}/")

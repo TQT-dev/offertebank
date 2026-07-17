@@ -1,7 +1,46 @@
 import pytest
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
+from django.utils import timezone
+
+from offers.models import ItemAttribute, Offer, OfferItem, OfferStatus
+from sources.models import SourceRecord, SourceType
 from taxonomy.models import AttributeDataType, AttributeDefinition, Category
+
+
+def make_offer_with_attribute(*, category, definition_category):
+    source = SourceRecord.objects.create(
+        source_type=SourceType.FIXTURE,
+        external_id=f"taxonomy-{SourceRecord.objects.count()}",
+        canonical_url="https://example.invalid/taxonomy",
+        published_at=timezone.now(),
+    )
+    offer = Offer.objects.create(
+        source=source,
+        title="Taxonomie-offerte",
+        summary="Test",
+        category=category,
+        status=OfferStatus.PUBLISHED,
+    )
+    item = OfferItem.objects.create(
+        offer=offer,
+        item_type="onderdeel",
+        description="Onderdeel",
+        confidence="0.950",
+    )
+    definition = AttributeDefinition.objects.create(
+        category=definition_category,
+        name="Kenmerk",
+        key="kenmerk",
+        data_type=AttributeDataType.TEXT,
+    )
+    ItemAttribute.objects.create(
+        item=item,
+        definition=definition,
+        value="waarde",
+        confidence="0.950",
+    )
+    return offer, definition
 
 
 @pytest.mark.django_db
@@ -140,3 +179,57 @@ def test_database_requires_fallback_to_stay_active_and_root():
         Category.objects.filter(pk=fallback.pk).update(is_active=False)
     with pytest.raises(IntegrityError), transaction.atomic():
         Category.objects.filter(pk=fallback.pk).update(parent=parent)
+
+
+@pytest.mark.django_db
+def test_attribute_definition_move_rejects_existing_item_attributes_and_rolls_back():
+    energy = Category.objects.create(name="Energie", slug="energie")
+    other = Category.objects.create(name="Bouw", slug="bouw")
+    _offer, definition = make_offer_with_attribute(
+        category=energy, definition_category=energy
+    )
+
+    with pytest.raises(ValidationError), transaction.atomic():
+        definition.category = other
+        definition.full_clean()
+        definition.save(update_fields=["category"])
+
+    definition.refresh_from_db()
+    assert definition.category == energy
+
+
+@pytest.mark.django_db
+def test_root_category_parent_change_rejects_existing_offer_and_rolls_back():
+    energy = Category.objects.create(name="Energie", slug="energie")
+    other = Category.objects.create(name="Bouw", slug="bouw")
+    make_offer_with_attribute(category=energy, definition_category=energy)
+
+    with pytest.raises(ValidationError), transaction.atomic():
+        energy.parent = other
+        energy.full_clean()
+        energy.save(update_fields=["parent"])
+
+    energy.refresh_from_db()
+    assert energy.parent is None
+
+
+@pytest.mark.django_db
+def test_subcategory_parent_change_rejects_existing_offer_and_rolls_back():
+    energy = Category.objects.create(name="Energie", slug="energie")
+    other = Category.objects.create(name="Bouw", slug="bouw")
+    solar = Category.objects.create(
+        name="Zonnepanelen", slug="zonnepanelen", parent=energy
+    )
+    offer, _definition = make_offer_with_attribute(
+        category=energy, definition_category=solar
+    )
+    offer.subcategory = solar
+    offer.save(update_fields=["subcategory"])
+
+    with pytest.raises(ValidationError), transaction.atomic():
+        solar.parent = other
+        solar.full_clean()
+        solar.save(update_fields=["parent"])
+
+    solar.refresh_from_db()
+    assert solar.parent == energy

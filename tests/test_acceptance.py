@@ -134,3 +134,74 @@ def test_offer_admin_revalidates_taxonomy_before_saving():
 
     with pytest.raises(ValidationError):
         admin.site._registry[Offer].save_model(None, offer, None, change=False)
+
+
+@pytest.mark.django_db
+def test_offer_admin_rejects_nested_category_as_main_category():
+    root = Category.objects.create(name="Energie", slug="energie")
+    nested = Category.objects.create(
+        name="Zonnepanelen", slug="zonnepanelen", parent=root
+    )
+    source = SourceRecord.objects.create(
+        source_type=SourceType.FIXTURE,
+        external_id="admin-nested-main",
+        canonical_url="https://example.invalid/admin-nested-main",
+        published_at=timezone.now(),
+    )
+    offer = Offer(
+        source=source,
+        title="Ongeldige hoofdcategorie",
+        summary="Geneste categorie",
+        category=nested,
+        status=OfferStatus.PUBLISHED,
+    )
+
+    with pytest.raises(ValidationError):
+        admin.site._registry[Offer].save_model(None, offer, None, change=False)
+
+
+@pytest.mark.django_db
+def test_taxonomy_admins_revalidate_cross_table_invariants():
+    root = Category.objects.create(name="Energie", slug="energie")
+    other = Category.objects.create(name="Bouw", slug="bouw")
+    source = SourceRecord.objects.create(
+        source_type=SourceType.FIXTURE,
+        external_id="admin-taxonomy-mutation",
+        canonical_url="https://example.invalid/admin-taxonomy-mutation",
+        published_at=timezone.now(),
+    )
+    offer = Offer.objects.create(
+        source=source,
+        title="Taxonomie-admin",
+        summary="Test",
+        category=root,
+        status=OfferStatus.PUBLISHED,
+    )
+    item = OfferItem.objects.create(
+        offer=offer,
+        item_type="onderdeel",
+        description="Onderdeel",
+        confidence="0.950",
+    )
+    definition = AttributeDefinition.objects.create(
+        category=root,
+        name="Kenmerk",
+        key="kenmerk",
+        data_type="text",
+    )
+    ItemAttribute.objects.create(
+        item=item,
+        definition=definition,
+        value="waarde",
+        confidence="0.950",
+    )
+
+    definition.category = other
+    with pytest.raises(ValidationError):
+        admin.site._registry[AttributeDefinition].save_model(
+            None, definition, None, change=True
+        )
+
+    root.parent = other
+    with pytest.raises(ValidationError):
+        admin.site._registry[Category].save_model(None, root, None, change=True)
